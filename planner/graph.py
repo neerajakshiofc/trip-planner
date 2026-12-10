@@ -2,7 +2,7 @@ from datetime import date, timedelta
 from typing import TypedDict
 from langgraph.graph import StateGraph, START, END
 from langgraph.checkpoint.memory import MemorySaver
-from . import tools
+from . import tools, anywhere
 from .data import DESTINATIONS
 from .parse import parse
 
@@ -22,14 +22,22 @@ class State(TypedDict, total=False):
     total: int
     lines: list
 
-QUESTIONS = {"destination": "where do you want to go (one destination)?", "days": "how many days?",
+QUESTIONS = {"destination": "where do you want to go (one city or region)?", "days": "how many days?",
              "budget": "what is your total budget in rupees, excluding travel to and from there?",
              "travellers": "how many people are travelling, including you?"}
 
 def read(s):
     new, warn = parse(s["message"], s.get("asked", []))
-    prefs = {**s.get("prefs", {}), **new}
-    return {"prefs": prefs, "warnings": [warn] if warn else []}
+    # a new destination after a finished answer is a new trip: drop old details
+    fresh = s.get("status") not in (None, "ask") and "destinations" in new
+    prefs = {**({} if fresh else s.get("prefs", {})), **new}
+    warns = [warn] if warn else []
+    for d in prefs.get("destinations", []):
+        if d not in DESTINATIONS or DESTINATIONS[d].get("retry"):
+            _, err = tools.safe("geocode", anywhere.register, d)
+            if err:
+                warns.append(err)
+    return {"prefs": prefs, "warnings": warns}
 
 def missing(p):
     m = []
@@ -39,7 +47,7 @@ def missing(p):
     return m
 
 def refuse(msg):
-    return {"status": "refused", "reply": "I can't plan this as asked. " + msg}
+    return {"status": "refused", "rounds": 0, "reply": "I can't plan this as asked. " + msg}
 
 def after_read(s):
     p = s["prefs"]
@@ -56,7 +64,7 @@ def reject(s):
     p = s["prefs"]
     dests = p.get("destinations", [])
     if any(d not in DESTINATIONS for d in dests):
-        return refuse(f"I only have cost data for {', '.join(DESTINATIONS)}.")
+        return refuse(f"I couldn't look up {', '.join(dests)}. Check the spelling, try a nearby city, or retry.")
     if len(dests) > 1 and p.get("days", 99) < 3 * len(dests):
         return refuse(f"{len(dests)} destinations in {p['days']} day(s) leaves under 3 days each.")
     if "days" in p and not 1 <= p["days"] <= 14:
@@ -64,7 +72,8 @@ def reject(s):
     return refuse("That start date is in the past.")
 
 def ask(s):
-    m, rounds = missing(s["prefs"]), s.get("rounds", 0) + 1
+    m = missing(s["prefs"])
+    rounds = s.get("rounds", 0) + 1 if m == s.get("asked") else 1
     if rounds > 2:
         return refuse("I still don't have: " + ", ".join(m) + ".")
     return {"status": "ask", "asked": m, "rounds": rounds,
@@ -80,7 +89,7 @@ def check(s):
     empty = [{"km": 0, "activities": []} for _ in range(p["days"])]
     low, lines = tools.cost(dest, "saver", p["travellers"], p["days"], empty)
     if low > budget_of(p):
-        out = refuse(f"The cheapest version costs about Rs {low}, your budget is Rs {budget_of(p)} "
+        out = refuse(f"The cheapest option in my price table is about Rs {low}, your budget is Rs {budget_of(p)} "
                      f"(short by Rs {low - budget_of(p)}), before flights or any sightseeing.\n" + "\n".join(lines))
         return out
     return {"status": "ok", "tier": "standard", "free_only": False, "banned": []}
@@ -92,6 +101,7 @@ def pick(s, base, wet, drive_km, used):
         return [], warn
     options = [a for a in options if a["name"] not in used and (a["easy"] or not p.get("easy"))
                and not (s.get("free_only") and a["fee"])]
+    options.sort(key=lambda a: not any(w in a["name"].lower() for w in p.get("interests", [])))
     if wet:
         options.sort(key=lambda a: not a["indoor"])
     hours, chosen = max(2, (6 if p.get("easy") else 8) - drive_km / 35), []
@@ -135,6 +145,9 @@ def build(s):
         used |= {a["name"] for a in acts}
         days.append({"date": (start + timedelta(days=i)).isoformat(), "base": base, "km": km,
                      "weather": w, "activities": acts})
+    for w in p.get("interests", []):
+        if not any(w in a["name"].lower() for d in days for a in d["activities"]):
+            warns.append(f"No {w} from my list fits this plan.")
     return {"days": days, "warnings": list(dict.fromkeys(warns))}
 
 def price(s):
@@ -168,6 +181,8 @@ def write(s):
     if p.get("easy"): assume.append("easy pace, no strenuous activity")
     assume.append("travel to/from the destination is NOT in the budget")
     out.append("Assumed: " + "; ".join(assume) + ".")
+    if note := DESTINATIONS[p["destinations"][0]].get("note"):
+        out.append("NOTE: " + note)
     for i, d in enumerate(s["days"], 1):
         w = d["weather"]
         wx = f"{w['tmax']}°C, {'wet' if w['wet'] else 'mostly dry'} ({w['kind']})" if w else "weather unknown"
@@ -178,7 +193,7 @@ def write(s):
     out.append("\nBudget (static estimates):\n" + "\n".join(s["lines"]))
     out.append(f"Budget Rs {budget_of(p)} - total Rs {s['total']} = Rs {budget_of(p) - s['total']} spare")
     out += ["WARNING: " + w for w in s.get("warnings", [])]
-    return {"status": "planned", "reply": "\n".join(out)}
+    return {"status": "planned", "rounds": 0, "reply": "\n".join(out)}
 
 def replan(s):
     """Change only the rejected day's activities."""

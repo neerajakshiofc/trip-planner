@@ -8,15 +8,29 @@ WORDS = {"one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven"
 NUM = r"(\d+|" + "|".join(WORDS) + ")"
 _int = lambda s: WORDS.get(s) or int(s)
 
+STOP = set("""a an the my our i we me with for and or of on in to from under within budget total trip travel
+go visit plan solo alone parents family friends wife husband people rupees rs inr day days week weekend
+january february march april may june july august september october november december next this
+redo yes no ok hello hi thanks help please""".split())
+
+def guess_place(t, asked):
+    """A likely place name. It is verified later by geocoding."""
+    if "destination" in asked and re.fullmatch(r"\s*[a-z]+(?: [a-z]+)?\s*", t):
+        words = t.split()
+        return None if any(w in STOP for w in words) else " ".join(words)
+    for pat in (r"\b(?:in|to|visit|visiting)\s+([a-z]{3,})", r"\bdays?\s+([a-z]{3,})", r"\b([a-z]{3,})\s+trip\b"):
+        for word in re.findall(pat, t):
+            if word not in STOP:
+                return word
+
 def rules(text, asked):
     t = text.lower().replace(",", "").replace("₹", " rs ")
     out = {}
     found = [d for d in DESTINATIONS if d in t]
     if found:
         out["destinations"] = found
-    elif m := re.search(r"\b(?:in|to|visit|visiting)\s+([A-Z][a-z]{2,})", text):
-        if m[1] not in ("December", "January", "February", "November"):
-            out["destinations"] = [m[1].lower()]
+    elif place := guess_place(t, asked):
+        out["destinations"] = [place]
     if m := re.search(NUM + r"[\s-]*(day|week)", t):
         out["days"] = _int(m[1]) * (7 if m[2] == "week" else 1)
     elif re.search(r"\ba week\b", t):
@@ -47,6 +61,8 @@ def rules(text, asked):
             out["travellers"], out["assumed_solo"] = 1, True
     if re.search(r"\b(parents|grand\w+|elderly|senior|mom|mum|dad|mother|father)\b", t):
         out["easy"] = True
+    if wanted := [w for w in ("temple", "beach", "museum", "fort") if re.search(rf"\b{w}", t)]:
+        out["interests"] = wanted
     if m := re.search(r"\d{4}-\d{2}-\d{2}", t):
         try:
             out["start"] = date.fromisoformat(m[0]).isoformat()

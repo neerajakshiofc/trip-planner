@@ -45,3 +45,25 @@ PLACES = {
     "Lucerne": [_a("Chapel Bridge", 0, 1), _a("Transport Museum", 3200, 3, indoor=True)],
     "Interlaken": [_a("Harder Kulm", 4000, 3), _a("Lakeside walk", 0, 2)],
 }
+
+DESTINATIONS["varanasi"] = {"room": {"standard": 1800, "saver": 1000}, "food": {"standard": 500, "saver": 300},
+                            "auto": 700, "per_km": 16, "car_min": 2000, "pass": 0, "bases": ["Varanasi"]}
+COORDS["Varanasi"] = (25.3176, 82.9739)
+PLACES["Varanasi"] = [_a("Dashashwamedh Ghat evening aarti", 0, 2), _a("Kashi Vishwanath Temple", 0, 2.5),
+                      _a("Morning boat ride on the Ganga", 300, 1.5), _a("Sarnath and its museum", 50, 3),
+                      _a("Ramnagar Fort", 100, 2), _a("Bharat Kala Bhavan museum", 50, 1.5, indoor=True),
+                      _a("Assi Ghat walk", 0, 1.5)]
+
+# Hand-built so these cities work even when the live places servers fail
+for _city, _coords, _sights in [
+    ("Chennai", (13.0827, 80.2707), [
+        _a("Kapaleeshwarar Temple", 0, 2), _a("Marina Beach", 0, 2), _a("Parthasarathy Temple", 0, 1.5),
+        _a("Elliot's Beach", 0, 2), _a("Government Museum", 50, 2.5, indoor=True),
+        _a("Fort St. George Museum", 50, 2, indoor=True), _a("Santhome Basilica", 0, 1)]),
+    ("Warangal", (17.9689, 79.5941), [
+        _a("Thousand Pillar Temple", 0, 1.5), _a("Bhadrakali Temple", 0, 1.5), _a("Warangal Fort", 25, 2.5),
+        _a("Bhadrakali Lake walk", 0, 1)]),
+]:
+    DESTINATIONS[_city.lower()] = {"room": {"standard": 2000, "saver": 1100}, "food": {"standard": 600, "saver": 350},
+                                   "auto": 800, "per_km": 18, "car_min": 2000, "pass": 0, "bases": [_city]}
+    COORDS[_city], PLACES[_city] = _coords, _sights
