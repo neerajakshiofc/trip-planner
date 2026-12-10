@@ -1,3 +1,5 @@
+Live Demo: https://trip-planner-knkupj2guer3nk5yuendim.streamlit.app/
+
 # Trip planner agent (LangGraph)
 
     pip install -r requirements.txt
