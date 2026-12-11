@@ -19,6 +19,7 @@ Tell it where you want to go, for how many days, with how many people and on wha
 | Language | Python |
 | Agent workflow | LangGraph |
 | Web app | Streamlit (hosted on Streamlit Community Cloud) |
+| LLM | Google Gemini (needs a Gemini API key) |
 | Weather | Open-Meteo |
 | Distance | OSRM |
 | Testing | pytest |
@@ -34,7 +35,7 @@ python -m pytest -q      # tests (work offline)
 
 There are 15 tests for reading requests and 3 for behaviour.
 
-Your request is read using simple text rules (regex). The tests cover these rules.
+**API key:** the app uses Google Gemini, so add your own Gemini API key. On Streamlit Cloud, keep it in **Secrets** and never put it in the code. The tests cover the simple text rules (regex).
 
 ## How it works
 
