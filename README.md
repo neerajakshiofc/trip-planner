@@ -1,62 +1,136 @@
-Live Demo: https://trip-planner-knkupj2guer3nk5yuendim.streamlit.app/
+# Trip Planner Agent (LangGraph)
 
-# Trip planner agent (LangGraph)
+**Live demo:** https://trip-planner-knkupj2guer3nk5yuendim.streamlit.app/
 
-    pip install -r requirements.txt
-    python main.py          # chat; "redo day 2" replans one day
-    python -m pytest -q     # 15 request tests + 3 behaviour tests, offline
+Tell it where you want to go, for how many days, with how many people and on what budget. It builds a day-by-day plan and checks that the cost fits your budget.
 
-Optional: set `ANTHROPIC_API_KEY` to parse requests with Claude (`PLANNER_MODEL` overrides the model).
-Without it, regex rules are used. The tests cover only the rules.
+## What it can do
 
-## Graph
+- Plans trips to **Kerala, Goa, Rajasthan or Switzerland** (1 to 14 days)
+- Asks you when important details are missing
+- Looks for cheaper options if the plan costs too much
+- Says no when a trip cannot work, instead of making something up
+- Redoes a single day (type `redo day 2`)
 
-    START ─┬─ replan ─────────────────────────────────────── write
-           └─ read ─┬─ reject (unsupported / unworkable)
-                    ├─ ask (blocking field missing; resumes on your reply)
-                    └─ check ─┬─ refuse (cheapest trip exceeds budget)
-                              └─ build → price ─┬─ write
-                                     ↑          ├─ cheaper (saver, then free sights) ┐
-                                     │          └─ too_expensive                    │
-                                     └──────────────────────────────────────────────┘
+## Tech stack
 
-## Tools
-| Tool | Source |
+| Part | Technology |
 |---|---|
-| Weather | Open-Meteo, live (last year's data beyond the forecast window, labelled) |
-| Distance | OSRM public server, live |
-| Places | **Static**, hand-built (`planner/data.py`) |
-| Costs | **Static**, hand-built estimates, not real prices |
+| Language | Python |
+| Agent workflow | LangGraph |
+| Web app | Streamlit (hosted on Streamlit Community Cloud) |
+| Weather | Open-Meteo |
+| Distance | OSRM |
+| Testing | pytest |
 
-## When does it ask, and when does it assume?
-**Ask** when a wrong guess would change whether the trip works or what it costs:
-destination, number of days, budget, number of travellers.
-**Assume, and say so,** when a default is cheap to correct: start date (a week from today),
-easy pace if parents or elders travel, budget excludes travel to and from the destination.
+## How to run
 
-- "With my parents" means 3 people. "With friends" or "family" has no count, so it asks.
-- "I" with no companion mentioned means 1 person.
-- All missing fields go in one question. After two rounds it stops instead of guessing.
-- Impossibility that needs no more information (unsupported place, 3 places in 2 days) is refused before asking.
+```bash
+pip install -r requirements.txt
+streamlit run app.py     # web app
+python main.py           # chat in the terminal
+python -m pytest -q      # tests (work offline)
+```
 
-## What happens when the weather tool is down?
-It retries once, then plans without weather. Each affected base is marked unverified and no
-rain-based choice is claimed. Distance failure falls back to straight-line x 1.4, labelled.
-Places failure leaves the day free. Cost failure means no plan, because the budget can't be checked.
-Try it: `FAIL_TOOLS=weather,distance python main.py`
+There are 15 tests for reading requests and 3 for behaviour.
 
-## Budget arithmetic (first test request, live tools unavailable)
-    Stay (saver): 2 rooms x 1100 x 3 nights      =  6600
-    Food: 3 people x 350 x 4 days                =  4200
-    Local auto, days 1-2: 800 x 2                =  1600
-    Car, days 3-4: 2 x max(2000, 68 km x 18)     =  4000
-    Entry fees: 3 x 1260                         =  3780
-    Subtotal                                     = 20180
-    10% buffer                                   =  2018
-    TOTAL                                        = 22198   (2802 under 25000)
-The 68 km is the fallback estimate; a live OSRM distance may differ.
+Your request is read using simple text rules (regex). The tests cover these rules.
+
+## How it works
+
+1. **Read** your request.
+2. **Reject** it if the place is not supported or the trip cannot work.
+3. **Ask** for any important detail that is missing.
+4. **Check** the budget. If even the cheapest trip costs too much, it refuses.
+5. **Build** the plan and **price** it.
+6. If it is too expensive, **try cheaper options**: saver choices first, then free sights. If it still does not fit, it tells you.
+7. **Write** the final plan.
+
+When you ask to redo a day, it replans only that day.
+
+```
+START ─┬─ replan ─────────────────────────────────────── write
+       └─ read ─┬─ reject (unsupported / unworkable)
+                ├─ ask (detail missing; continues after your reply)
+                └─ check ─┬─ refuse (cheapest trip is over budget)
+                          └─ build → price ─┬─ write
+                                 ↑          ├─ cheaper ───────┐
+                                 │          └─ too_expensive  │
+                                 └────────────────────────────┘
+```
+
+## Where the data comes from
+
+| Information | Source |
+|---|---|
+| Weather | Open-Meteo (live). For dates too far ahead, it uses last year's data and says so |
+| Distance | OSRM public server (live) |
+| Places | Fixed list written by hand (`planner/data.py`) |
+| Costs | Fixed estimates written by hand, **not real prices** |
+
+## When it asks and when it assumes
+
+It **asks** when a wrong guess would change the trip or its cost:
+
+- Destination
+- Number of days
+- Budget
+- Number of travellers
+
+It **assumes, and tells you,** when the guess is easy to correct:
+
+- Start date: one week from today
+- Pace: easy, if parents or elders are travelling
+- Budget: does not include travel to and from the destination
+
+Examples:
+
+- "With my parents" means 3 people.
+- "I", with no one else mentioned, means 1 person.
+- "With friends" or "family" gives no number, so it asks.
+
+All missing details are asked in one question. After two tries, it stops instead of guessing. If a trip is clearly impossible (such as 3 places in 2 days), it says so without asking anything.
+
+## If a live service fails
+
+| Problem | What happens |
+|---|---|
+| Weather | Retries once, then plans without it. Affected places are marked as unverified |
+| Distance | Uses straight-line distance × 1.4 and labels it |
+| Places | Leaves that day free |
+| Costs | Makes no plan, because the budget cannot be checked |
+
+To test this:
+
+```bash
+FAIL_TOOLS=weather,distance python main.py
+```
+
+On Windows PowerShell:
+
+```powershell
+$env:FAIL_TOOLS="weather,distance"; python main.py
+```
+
+## Budget example
+
+First test request: 3 people, 4 days, budget 25000, live services unavailable.
+
+| Item | Calculation | Cost |
+|---|---|---|
+| Stay (saver) | 2 rooms × 1100 × 3 nights | 6600 |
+| Food | 3 people × 350 × 4 days | 4200 |
+| Local auto, days 1–2 | 800 × 2 | 1600 |
+| Car, days 3–4 | 2 × max(2000, 68 km × 18) | 4000 |
+| Entry fees | 3 × 1260 | 3780 |
+| Subtotal | | 20180 |
+| Extra 10% for safety | | 2018 |
+| **Total** | | **22198** |
+
+This is 2802 under budget. The 68 km is an estimate, so the live distance may differ.
 
 ## Limits
-- Kerala, Goa, Rajasthan, Switzerland only; one destination per plan; 1-14 days.
-- A month ("in December") is not turned into a date. Give YYYY-MM-DD for specific dates.
-- "Impossible" means impossible under the static table, not in the real world.
+
+- One destination per plan.
+- A month name such as "in December" is not read as a date. Use `YYYY-MM-DD`.
+- "Impossible" means impossible with the app's fixed data, not necessarily in real life.
